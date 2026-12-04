@@ -10,7 +10,8 @@ import (
 // input buffers, filters and range-coder state. A zero cost keeps decoders
 // with unknown memory requirements out of the byte-bounded cache.
 func (f *folder) decoderCacheCost() uint64 {
-	const overhead = 64 << 10
+	// Includes native liblzma state and the compressed input buffer.
+	const overhead = 256 << 10
 	var cost uint64
 	for _, coder := range f.coder {
 		switch string(coder.id) {

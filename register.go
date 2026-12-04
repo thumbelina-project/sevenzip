@@ -13,8 +13,6 @@ import (
 	"github.com/thumbelina-project/sevenzip/internal/deflate"
 	"github.com/thumbelina-project/sevenzip/internal/delta"
 	"github.com/thumbelina-project/sevenzip/internal/lz4"
-	"github.com/thumbelina-project/sevenzip/internal/lzma"
-	"github.com/thumbelina-project/sevenzip/internal/lzma2"
 	"github.com/thumbelina-project/sevenzip/internal/ppmd"
 	"github.com/thumbelina-project/sevenzip/internal/zstd"
 )
@@ -47,7 +45,7 @@ func init() {
 	// Delta
 	RegisterDecompressor([]byte{0x03}, Decompressor(delta.NewReader))
 	// LZMA
-	RegisterDecompressor([]byte{0x03, 0x01, 0x01}, Decompressor(lzma.NewReader))
+	RegisterDecompressor([]byte{0x03, 0x01, 0x01}, Decompressor(newLZMAReader))
 	// BCJ
 	RegisterDecompressor([]byte{0x03, 0x03, 0x01, 0x03}, Decompressor(bra.NewBCJReader))
 	// BCJ2
@@ -73,7 +71,7 @@ func init() {
 	// ARM64
 	RegisterDecompressor([]byte{0x0a}, Decompressor(bra.NewARM64Reader))
 	// LZMA2
-	RegisterDecompressor([]byte{0x21}, Decompressor(lzma2.NewReader))
+	RegisterDecompressor([]byte{0x21}, Decompressor(newLZMA2Reader))
 	// PPMD
 	RegisterDecompressor([]byte{0x03, 0x04, 0x01}, Decompressor(ppmd.NewReader))
 }
