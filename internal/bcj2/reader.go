@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/bodgit/sevenzip/internal/util"
+	"github.com/thumbelina-project/sevenzip/internal/util"
 )
 
 type readCloser struct {

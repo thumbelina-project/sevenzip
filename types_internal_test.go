@@ -173,7 +173,7 @@ func TestReadHeader(t *testing.T) {
 }
 
 // TestNewReaderIssue491 is the reproducer from
-// https://github.com/bodgit/sevenzip/issues/491, a header declaring files
+// https://github.com/thumbelina-project/sevenzip/issues/491, a header declaring files
 // with streams but with no unpack info to describe them.
 func TestNewReaderIssue491(t *testing.T) {
 	t.Parallel()

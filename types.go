@@ -12,7 +12,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/bodgit/sevenzip/internal/util"
+	"github.com/thumbelina-project/sevenzip/internal/util"
 	"github.com/bodgit/windows"
 	"golang.org/x/text/encoding/unicode"
 	"golang.org/x/text/transform"

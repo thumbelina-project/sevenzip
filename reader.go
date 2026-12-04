@@ -18,9 +18,9 @@ import (
 	"time"
 
 	"github.com/bodgit/plumbing"
-	"github.com/bodgit/sevenzip/internal/pool"
-	"github.com/bodgit/sevenzip/internal/util"
 	"github.com/spf13/afero"
+	"github.com/thumbelina-project/sevenzip/internal/pool"
+	"github.com/thumbelina-project/sevenzip/internal/util"
 	"go4.org/readerutil"
 )
 
@@ -49,13 +49,14 @@ func (e ReadError) Unwrap() error {
 
 // A Reader serves content from a 7-Zip archive.
 type Reader struct {
-	r     io.ReaderAt
-	start int64
-	end   int64
-	si    *streamsInfo
-	p     string
-	File  []*File
-	pool  []pool.Pooler
+	r      io.ReaderAt
+	start  int64
+	end    int64
+	si     *streamsInfo
+	p      string
+	File   []*File
+	pool   []pool.Pooler
+	budget *pool.Budget
 
 	fileListOnce sync.Once
 	fileList     []fileListEntry
@@ -298,12 +299,22 @@ func OpenReader(name string) (*ReadCloser, error) {
 // as the basis of the decryption key, which is assumed to have the given size
 // in bytes.
 func NewReaderWithPassword(r io.ReaderAt, size int64, password string) (*Reader, error) {
+	return newReader(r, size, password, nil)
+}
+
+// NewReaderWithDecoderCache returns a new [*Reader] with a shared byte budget
+// for idle decoders. The budget counts estimated codec memory across all
+// solid blocks and does not limit active reads. A zero budget disables reuse.
+func NewReaderWithDecoderCache(r io.ReaderAt, size int64, budgetBytes uint64) (*Reader, error) {
+	return newReader(r, size, "", pool.NewBudget(budgetBytes))
+}
+
+func newReader(r io.ReaderAt, size int64, password string, budget *pool.Budget) (*Reader, error) {
 	if size < 0 {
 		return nil, errNegativeSize
 	}
 
-	zr := new(Reader)
-	zr.p = password
+	zr := &Reader{p: password, budget: budget}
 
 	if err := zr.init(r, size); err != nil {
 		return nil, err
@@ -579,6 +590,11 @@ func (z *Reader) init(r io.ReaderAt, size int64) (err error) {
 		var newPool pool.Constructor = pool.NewNoopPool
 
 		if filesPerStream[i] > 1 {
+			if z.budget != nil {
+				folder := z.si.unpackInfo.folder[i]
+				z.pool[i] = z.budget.Folder(i, folder.decoderCacheCost())
+				continue
+			}
 			newPool = pool.NewPool
 		}
 
@@ -588,6 +604,21 @@ func (z *Reader) init(r io.ReaderAt, size int64) (err error) {
 	}
 
 	return nil
+}
+
+// CloseDecoderCache closes idle decoders and disables subsequent pooling.
+// The archive's backing and already open files remain owned by their callers.
+func (z *Reader) CloseDecoderCache() error {
+	if z.budget != nil {
+		return z.budget.Close()
+	}
+
+	var errs []error
+	for _, p := range z.pool {
+		errs = append(errs, p.Close())
+	}
+
+	return errors.Join(errs...)
 }
 
 // Volumes returns the list of volumes that have been opened as part of the
@@ -604,12 +635,10 @@ func (rc *ReadCloser) Volumes() []string {
 // Close closes the 7-zip file or volumes, rendering them unusable for I/O.
 // Any readers kept for reuse by [File.Open] are also closed.
 func (rc *ReadCloser) Close() error {
-	errs := make([]error, 0, len(rc.pool)+len(rc.f))
+	errs := make([]error, 0, len(rc.f)+1)
 
 	// Close any pooled readers first as they read from the files
-	for _, p := range rc.pool {
-		errs = append(errs, p.Close())
-	}
+	errs = append(errs, rc.CloseDecoderCache())
 
 	for _, f := range rc.f {
 		errs = append(errs, f.Close())

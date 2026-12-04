@@ -1,4 +1,4 @@
-module github.com/bodgit/sevenzip
+module github.com/thumbelina-project/sevenzip
 
 go 1.26.0
 

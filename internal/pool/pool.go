@@ -8,7 +8,7 @@ import (
 	"sort"
 	"sync"
 
-	"github.com/bodgit/sevenzip/internal/util"
+	"github.com/thumbelina-project/sevenzip/internal/util"
 )
 
 // Pooler is the interface implemented by a pool.

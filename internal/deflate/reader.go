@@ -7,7 +7,7 @@ import (
 	"io"
 	"sync"
 
-	"github.com/bodgit/sevenzip/internal/util"
+	"github.com/thumbelina-project/sevenzip/internal/util"
 	"github.com/klauspost/compress/flate"
 )
 
