@@ -164,6 +164,11 @@ func (f *File) Open() (io.ReadCloser, error) {
 
 	rc, _ := f.zip.pool[f.folder].Get(f.offset)
 	if rc == nil {
+		if f.zip.budget != nil {
+			if err := f.zip.budget.DiscardForRewind(f.folder, f.offset); err != nil {
+				return nil, &ReadError{Err: fmt.Errorf("sevenzip: error closing cached decoder: %w", err)}
+			}
+		}
 		var (
 			encrypted bool
 			err       error
@@ -305,6 +310,8 @@ func NewReaderWithPassword(r io.ReaderAt, size int64, password string) (*Reader,
 // NewReaderWithDecoderCache returns a new [*Reader] with a shared byte budget
 // for idle decoders. The budget counts estimated codec memory across all
 // solid blocks and does not limit active reads. A zero budget disables reuse.
+// When a rewind needs a fresh decoder, nearby later positions in that solid
+// block are released before allocation.
 func NewReaderWithDecoderCache(r io.ReaderAt, size int64, budgetBytes uint64) (*Reader, error) {
 	return newReader(r, size, "", pool.NewBudget(budgetBytes))
 }

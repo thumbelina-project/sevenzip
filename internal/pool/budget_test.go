@@ -65,3 +65,50 @@ func TestBudgetDisablesUnknownOrOversizedDecoders(t *testing.T) {
 		require.False(t, ok)
 	}
 }
+
+func TestBudgetRewindDiscardsNearbyDecoders(t *testing.T) {
+	t.Parallel()
+
+	budget := pool.NewBudget(100)
+	first, second := budget.Folder(0, 20), budget.Folder(1, 20)
+	earlier, near, edge, far, other := new(readCloser), new(readCloser), new(readCloser), new(readCloser), new(readCloser)
+	const offset, nearby = 8 << 20, 4 << 20
+	for _, entry := range []struct {
+		pool    pool.Pooler
+		offset  int64
+		decoder *readCloser
+	}{
+		{first, offset - 1, earlier},
+		{first, offset + 1, near},
+		{first, offset + nearby, edge},
+		{first, offset + nearby + 1, far},
+		{second, offset + 1, other},
+	} {
+		evicted, err := entry.pool.Put(entry.offset, entry.decoder)
+		require.NoError(t, err)
+		require.False(t, evicted)
+	}
+
+	require.NoError(t, budget.DiscardForRewind(0, offset))
+	require.Equal(t, 1, near.closed)
+	require.Equal(t, 1, edge.closed)
+	require.Zero(t, earlier.closed)
+	require.Zero(t, far.closed)
+	require.Zero(t, other.closed)
+
+	// Released space is immediately available without evicting another folder.
+	evicted, err := budget.Folder(2, 40).Put(0, new(readCloser))
+	require.NoError(t, err)
+	require.False(t, evicted)
+	decoder, ok := first.Get(offset)
+	require.True(t, ok)
+	require.Same(t, earlier, decoder)
+	decoder, ok = first.Get(offset + 2*nearby)
+	require.True(t, ok)
+	require.Same(t, far, decoder)
+
+	require.NoError(t, earlier.Close())
+	require.NoError(t, far.Close())
+	require.NoError(t, budget.Close())
+	require.Equal(t, 1, other.closed)
+}

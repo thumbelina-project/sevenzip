@@ -38,6 +38,29 @@ func (b *Budget) Folder(folder int, cost uint64) Pooler {
 	return &folderPool{budget: b, folder: folder, cost: cost}
 }
 
+// DiscardForRewind releases idle decoders that are a short distance ahead
+// of a read that needs a fresh decoder. Keep positions farther ahead to
+// avoid replaying a large part of a solid block on the next forward read.
+func (b *Budget) DiscardForRewind(folder int, offset int64) error {
+	const maxLead = 4 << 20 // Uncompressed bytes that a forward read may have to replay.
+	if offset < 0 {
+		return nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	var errs []error
+	b.readers = slices.DeleteFunc(b.readers, func(entry budgetReader) bool {
+		if entry.folder != folder || entry.offset <= offset || entry.offset-offset > maxLead {
+			return false
+		}
+		b.used -= entry.cost
+		errs = append(errs, entry.reader.Close())
+		return true
+	})
+	return errors.Join(errs...)
+}
+
 func (f *folderPool) Get(offset int64) (util.SizeReadSeekCloser, bool) {
 	b := f.budget
 	b.mu.Lock()
