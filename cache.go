@@ -3,7 +3,7 @@ package sevenzip
 import (
 	"encoding/binary"
 
-	"github.com/ulikunitz/xz/lzma"
+	"github.com/thumbelina-project/xz/lzma"
 )
 
 // decoderCacheCost charges the decoder's declared dictionary and space for
