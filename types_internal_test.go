@@ -43,6 +43,25 @@ var (
 	}
 )
 
+func TestSubstreamCRCDefined(t *testing.T) {
+	unpack := &unpackInfo{
+		folder: []*folder{{size: []uint64{10}}, {size: []uint64{20}}, {size: []uint64{30}}},
+		digest: []crcDigest{{defined: true}, {}, {}},
+	}
+	// Folder 0 supplies its CRC. The first of the two remaining substreams
+	// has a zero CRC and the second has no CRC.
+	input := []byte{idCRC, 0, 0x80, 0, 0, 0, 0, idEnd}
+	substreams, err := readSubStreamsInfo(bytes.NewReader(input), unpack)
+	require.NoError(t, err)
+	streams := &streamsInfo{unpackInfo: unpack, subStreamsInfo: substreams}
+	for i, want := range []bool{true, true, false} {
+		folder, size, crc := streams.FileFolderAndSize(i)
+		assert.Equal(t, i, folder)
+		assert.Equal(t, uint64(10*(i+1)), size)
+		assert.Equal(t, crcDigest{defined: want}, crc)
+	}
+}
+
 func testHeader(streamsInfo []byte, files byte) []byte {
 	var h []byte
 

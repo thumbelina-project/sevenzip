@@ -12,8 +12,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/thumbelina-project/sevenzip/internal/util"
 	"github.com/bodgit/windows"
+	"github.com/thumbelina-project/sevenzip/internal/util"
 	"golang.org/x/text/encoding/unicode"
 	"golang.org/x/text/transform"
 )
@@ -193,7 +193,7 @@ func readSizes(r io.ByteReader, count uint64) ([]uint64, error) {
 	return sizes, nil
 }
 
-func readCRC(r util.Reader, count uint64) ([]uint32, error) {
+func readCRC(r util.Reader, count uint64) ([]crcDigest, error) {
 	if err := checkUint64(count, true); err != nil {
 		return nil, err
 	}
@@ -203,11 +203,12 @@ func readCRC(r util.Reader, count uint64) ([]uint32, error) {
 		return nil, err
 	}
 
-	crcs := make([]uint32, count)
+	crcs := make([]crcDigest, count)
 
 	for i := range defined {
 		if defined[i] {
-			if err := binary.Read(r, binary.LittleEndian, &crcs[i]); err != nil {
+			crcs[i].defined = true
+			if err := binary.Read(r, binary.LittleEndian, &crcs[i].value); err != nil {
 				return nil, fmt.Errorf("readCRC: Read error: %w", err)
 			}
 		}
@@ -526,7 +527,7 @@ func readSubStreamSizes(r util.Reader, sizes []uint64, n, folderSize uint64) ([]
 }
 
 //nolint:cyclop,funlen
-func readSubStreamsInfo(r util.Reader, folder []*folder) (*subStreamsInfo, error) {
+func readSubStreamsInfo(r util.Reader, unpack *unpackInfo) (*subStreamsInfo, error) {
 	s := new(subStreamsInfo)
 
 	id, err := r.ReadByte()
@@ -534,7 +535,7 @@ func readSubStreamsInfo(r util.Reader, folder []*folder) (*subStreamsInfo, error
 		return nil, fmt.Errorf("readSubStreamsInfo: ReadByte error: %w", err)
 	}
 
-	s.streams = make([]uint64, len(folder))
+	s.streams = make([]uint64, len(unpack.folder))
 	if id == idNumUnpackStream {
 		for i := range s.streams {
 			if s.streams[i], err = readUint64(r); err != nil {
@@ -555,6 +556,9 @@ func readSubStreamsInfo(r util.Reader, folder []*folder) (*subStreamsInfo, error
 	// Count the files in each stream
 	files := uint64(0)
 	for _, v := range s.streams {
+		if v > math.MaxUint64-files {
+			return nil, errUint64TooLarge
+		}
 		files += v
 	}
 
@@ -571,7 +575,7 @@ func readSubStreamsInfo(r util.Reader, folder []*folder) (*subStreamsInfo, error
 		s.size = make([]uint64, 0, files)
 
 		for i := range s.streams {
-			if s.size, err = readSubStreamSizes(r, s.size, s.streams[i], folder[i].unpackSize()); err != nil {
+			if s.size, err = readSubStreamSizes(r, s.size, s.streams[i], unpack.folder[i].unpackSize()); err != nil {
 				return nil, err
 			}
 		}
@@ -583,8 +587,25 @@ func readSubStreamsInfo(r util.Reader, folder []*folder) (*subStreamsInfo, error
 	}
 
 	if id == idCRC {
-		if s.digest, err = readCRC(r, files); err != nil {
+		count := files
+		for i, streams := range s.streams {
+			if streams == 1 && unpack.checksum(i).defined {
+				count--
+			}
+		}
+		digests, err := readCRC(r, count)
+		if err != nil {
 			return nil, err
+		}
+		// Single-file folders with their own CRC omit a substream digest.
+		s.digest = make([]crcDigest, 0, files)
+		for i, streams := range s.streams {
+			if crc := unpack.checksum(i); streams == 1 && crc.defined {
+				s.digest = append(s.digest, crc)
+				continue
+			}
+			s.digest = append(s.digest, digests[:streams]...)
+			digests = digests[streams:]
 		}
 
 		id, err = r.ReadByte()
@@ -636,7 +657,7 @@ func readStreamsInfo(r util.Reader) (*streamsInfo, error) {
 			return nil, errMissingUnpackInfo
 		}
 
-		if s.subStreamsInfo, err = readSubStreamsInfo(r, s.unpackInfo.folder); err != nil {
+		if s.subStreamsInfo, err = readSubStreamsInfo(r, s.unpackInfo); err != nil {
 			return nil, err
 		}
 
@@ -1095,7 +1116,9 @@ func readHeader(r util.Reader) (*header, error) {
 			continue
 		}
 
-		_, h.filesInfo.file[i].UncompressedSize, h.filesInfo.file[i].CRC32 = h.streamsInfo.FileFolderAndSize(j)
+		file := &h.filesInfo.file[i]
+		_, size, crc := h.streamsInfo.FileFolderAndSize(j)
+		file.UncompressedSize, file.CRC32, file.CRC32Defined = size, crc.value, crc.defined
 		j++
 	}
 

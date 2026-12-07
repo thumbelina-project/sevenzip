@@ -363,7 +363,7 @@ func (z *Reader) Open(name string) (iofs.File, error) {
 	return rc.(iofs.File), nil //nolint:forcetypeassert
 }
 
-func (z *Reader) folderReader(si *streamsInfo, f int) (*folderReadCloser, uint32, bool, error) {
+func (z *Reader) folderReader(si *streamsInfo, f int) (*folderReadCloser, crcDigest, bool, error) {
 	// Create a SectionReader covering all of the streams data
 	return si.folderReader(io.NewSectionReader(z.r, z.start, z.end-z.start), f, z.p)
 }
@@ -521,7 +521,7 @@ func (z *Reader) init(r io.ReaderAt, size int64) (err error) {
 
 		var (
 			fr        *folderReadCloser
-			crc       uint32
+			crc       crcDigest
 			encrypted bool
 		)
 
@@ -544,7 +544,7 @@ func (z *Reader) init(r io.ReaderAt, size int64) (err error) {
 			}
 		}
 
-		if crc != 0 && !util.CRC32Equal(fr.Checksum(), crc) {
+		if crc.defined && !util.CRC32Equal(fr.Checksum(), crc.value) {
 			return errChecksum
 		}
 	}

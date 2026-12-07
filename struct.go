@@ -44,11 +44,16 @@ type startHeader struct {
 	CRC    uint32
 }
 
+type crcDigest struct {
+	value   uint32
+	defined bool
+}
+
 type packInfo struct {
 	position uint64
 	streams  uint64
 	size     []uint64
-	digest   []uint32
+	digest   []crcDigest
 }
 
 type coder struct {
@@ -187,13 +192,20 @@ func (f *folder) unpackSize() uint64 {
 
 type unpackInfo struct {
 	folder []*folder
-	digest []uint32
+	digest []crcDigest
+}
+
+func (u *unpackInfo) checksum(folder int) crcDigest {
+	if len(u.digest) == 0 {
+		return crcDigest{}
+	}
+	return u.digest[folder]
 }
 
 type subStreamsInfo struct {
 	streams []uint64
 	size    []uint64
-	digest  []uint32
+	digest  []crcDigest
 }
 
 type streamsInfo struct {
@@ -210,11 +222,11 @@ func (si *streamsInfo) Folders() int {
 	return 0
 }
 
-func (si *streamsInfo) FileFolderAndSize(file int) (int, uint64, uint32) {
+func (si *streamsInfo) FileFolderAndSize(file int) (int, uint64, crcDigest) {
 	var (
 		folder         = file // Without substreams, each folder is one file
 		streams uint64 = 1
-		crc     uint32
+		crc     crcDigest
 	)
 
 	if si.subStreamsInfo != nil {
@@ -233,8 +245,8 @@ func (si *streamsInfo) FileFolderAndSize(file int) (int, uint64, uint32) {
 	}
 
 	if streams == 1 {
-		if len(si.unpackInfo.digest) > 0 {
-			crc = si.unpackInfo.digest[folder]
+		if folderCRC := si.unpackInfo.checksum(folder); folderCRC.defined {
+			crc = folderCRC
 		}
 
 		return folder, si.unpackInfo.folder[folder].unpackSize(), crc
@@ -258,7 +270,7 @@ func (si *streamsInfo) folderOffset(folder int) int64 {
 }
 
 //nolint:cyclop,funlen,lll
-func (si *streamsInfo) folderReader(r io.ReaderAt, folder int, password string) (*folderReadCloser, uint32, bool, error) {
+func (si *streamsInfo) folderReader(r io.ReaderAt, folder int, password string) (*folderReadCloser, crcDigest, bool, error) {
 	f := si.unpackInfo.folder[folder]
 	in := make([]io.ReadCloser, f.in)
 	out := make([]io.ReadCloser, f.out)
@@ -283,7 +295,7 @@ func (si *streamsInfo) folderReader(r io.ReaderAt, folder int, password string) 
 
 	for i, c := range f.coder {
 		if c.out != 1 {
-			return nil, 0, hasEncryption, errMultipleOutputStreams
+			return nil, crcDigest{}, hasEncryption, errMultipleOutputStreams
 		}
 
 		for j := input; j < input+c.in; j++ {
@@ -293,7 +305,7 @@ func (si *streamsInfo) folderReader(r io.ReaderAt, folder int, password string) 
 
 			bp := f.findInBindPair(j)
 			if bp == nil || out[bp.out] == nil {
-				return nil, 0, hasEncryption, errNoBoundStream
+				return nil, crcDigest{}, hasEncryption, errNoBoundStream
 			}
 
 			in[j] = out[bp.out]
@@ -306,7 +318,7 @@ func (si *streamsInfo) folderReader(r io.ReaderAt, folder int, password string) 
 
 		out[output], isEncrypted, err = f.coderReader(in[input:input+c.in], uint64(i), password)
 		if err != nil {
-			return nil, 0, hasEncryption, err
+			return nil, crcDigest{}, hasEncryption, err
 		}
 
 		if isEncrypted {
@@ -326,16 +338,12 @@ func (si *streamsInfo) folderReader(r io.ReaderAt, folder int, password string) 
 	}
 
 	if len(unbound) != 1 || out[unbound[0]] == nil {
-		return nil, 0, hasEncryption, errNoUnboundStream
+		return nil, crcDigest{}, hasEncryption, errNoUnboundStream
 	}
 
 	fr := newFolderReadCloser(out[unbound[0]], int64(f.unpackSize()), hasEncryption) //nolint:gosec
 
-	if si.unpackInfo.digest != nil {
-		return fr, si.unpackInfo.digest[folder], hasEncryption, nil
-	}
-
-	return fr, 0, hasEncryption, nil
+	return fr, si.unpackInfo.checksum(folder), hasEncryption, nil
 }
 
 type filesInfo struct {
@@ -356,6 +364,9 @@ type FileHeader struct {
 	Attributes       uint32
 	CRC32            uint32
 	UncompressedSize uint64
+
+	// CRC32Defined reports whether CRC32 was supplied, including a zero CRC.
+	CRC32Defined bool
 
 	// Stream is an opaque identifier representing the compressed stream
 	// that contains the file. Any File with the same value can be assumed
