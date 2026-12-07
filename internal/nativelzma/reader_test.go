@@ -10,7 +10,7 @@ import (
 	"io/fs"
 	"testing"
 
-	"github.com/ulikunitz/xz/lzma"
+	"github.com/thumbelina-project/xz/lzma"
 )
 
 type observedReader struct {
